@@ -70,7 +70,12 @@ jobs:
           INPUT_RUNTIME: ${{ inputs.runtime }}
         run: |
           cd workspace
-          RUNTIME=$(printf '%s' "$INPUT_RUNTIME" | tr -d '\r' | xargs)
+          RUNTIME=$(printf '%s' "$INPUT_RUNTIME" | tr -d '\r' | tr '[:upper:]' '[:lower:]' | xargs)
+          case "$RUNTIME" in
+            nodejs|node.js|js) RUNTIME="node" ;;
+            python3|py) RUNTIME="python" ;;
+            golang) RUNTIME="go" ;;
+          esac
           if [ "$RUNTIME" = "auto" ] || [ -z "$RUNTIME" ]; then
             if [ -f "package.json" ]; then
               RUNTIME="node"
@@ -178,7 +183,7 @@ jobs:
           fi
 
       - name: Build Generic Application
-        if: steps.detect.outputs.runtime == 'generic'
+        if: steps.detect.outputs.runtime != 'node' && steps.detect.outputs.runtime != 'python' && steps.detect.outputs.runtime != 'go'
         env:
           BUILD_CMD: ${{ inputs.build_command }}
         run: |
