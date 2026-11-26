@@ -46,37 +46,43 @@ jobs:
         run: mkdir -p workspace
 
       - name: Fetch Source Code
+        env:
+          SOURCE_TYPE: ${{ inputs.source_type }}
+          SOURCE_URL: ${{ inputs.source_url }}
+          GIT_BRANCH: ${{ inputs.git_branch }}
         run: |
           set -e
           cd workspace
-          if [ "${{ inputs.source_type }}" = "git" ]; then
-            echo "Cloning repository: ${{ inputs.source_url }} (branch: ${{ inputs.git_branch }})"
-            git clone --depth 1 -b "${{ inputs.git_branch }}" "${{ inputs.source_url }}" . || git clone --depth 1 "${{ inputs.source_url }}" .
+          if [ "$SOURCE_TYPE" = "git" ]; then
+            echo "Cloning repository: $SOURCE_URL (branch: $GIT_BRANCH)"
+            git clone --depth 1 -b "$GIT_BRANCH" "$SOURCE_URL" . || git clone --depth 1 "$SOURCE_URL" .
             rm -rf .git
           else
-            echo "Downloading source tarball from: ${{ inputs.source_url }}"
-            curl -s -L "${{ inputs.source_url }}" -o source.tar.gz
+            echo "Downloading source tarball from: $SOURCE_URL"
+            curl -fsSL "$SOURCE_URL" -o source.tar.gz
             tar -xzf source.tar.gz
             rm -f source.tar.gz
           fi
 
       - name: Detect Runtime
         id: detect
+        env:
+          INPUT_RUNTIME: ${{ inputs.runtime }}
         run: |
           cd workspace
-          RUNTIME="${{ inputs.runtime }}"
+          RUNTIME=$(printf '%s' "$INPUT_RUNTIME" | tr -d '\r' | xargs)
           if [ "$RUNTIME" = "auto" ] || [ -z "$RUNTIME" ]; then
             if [ -f "package.json" ]; then
               RUNTIME="node"
-            elif [ -f "requirements.txt" ] || [ -f "main.py" ] || [ -f "app.py" ]; then
+            elif [ -f "requirements.txt" ] || [ -f "pyproject.toml" ] || [ -f "setup.py" ] || [ -f "main.py" ] || [ -f "app.py" ]; then
               RUNTIME="python"
             elif [ -f "go.mod" ]; then
               RUNTIME="go"
             else
-              RUNTIME="node"
+              RUNTIME="generic"
             fi
           fi
-          echo "runtime=$RUNTIME" >> $GITHUB_OUTPUT
+          echo "runtime=$RUNTIME" >> "$GITHUB_OUTPUT"
           echo "Selected runtime: $RUNTIME"
 
       - name: Setup Node.js
@@ -90,19 +96,34 @@ jobs:
 
       - name: Build Node.js Application
         if: steps.detect.outputs.runtime == 'node'
+        env:
+          BUILD_CMD: ${{ inputs.build_command }}
         run: |
           set -e
           cd workspace
           if [ -f "package.json" ]; then
-            npm ci || npm install --prefer-offline --no-audit
-            if [ -n "${{ inputs.build_command }}" ]; then
-              echo "Executing custom build command: ${{ inputs.build_command }}"
-              ${{ inputs.build_command }}
+            if [ -f "pnpm-lock.yaml" ]; then
+              corepack enable || true
+              pnpm install --frozen-lockfile || pnpm install
+            elif [ -f "yarn.lock" ]; then
+              corepack enable || true
+              yarn install --frozen-lockfile || yarn install
+            else
+              npm ci --no-audit --no-fund || npm install --prefer-offline --no-audit --no-fund
+            fi
+
+            TRIMMED_CMD=$(printf '%s' "$BUILD_CMD" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+            if [ -n "$TRIMMED_CMD" ] && [ "${TRIMMED_CMD#\#}" = "$TRIMMED_CMD" ]; then
+              echo "Executing custom build command..."
+              bash -lc "$TRIMMED_CMD"
             else
               npm run build --if-present
             fi
-            echo "Pruning dev dependencies to minimize bundle size..."
-            npm prune --omit=dev || true
+
+            if [ ! -f "pnpm-lock.yaml" ] && [ ! -f "yarn.lock" ]; then
+              echo "Pruning dev dependencies to minimize bundle size..."
+              npm prune --omit=dev || true
+            fi
           fi
 
       - name: Setup Python
@@ -116,6 +137,8 @@ jobs:
 
       - name: Build Python Application
         if: steps.detect.outputs.runtime == 'python'
+        env:
+          BUILD_CMD: ${{ inputs.build_command }}
         run: |
           set -e
           cd workspace
@@ -123,9 +146,14 @@ jobs:
           .venv/bin/pip install --upgrade pip
           if [ -f "requirements.txt" ]; then
             .venv/bin/pip install --no-cache-dir -r requirements.txt
+          elif [ -f "pyproject.toml" ] || [ -f "setup.py" ]; then
+            .venv/bin/pip install --no-cache-dir .
           fi
-          if [ -n "${{ inputs.build_command }}" ]; then
-            ${{ inputs.build_command }}
+
+          TRIMMED_CMD=$(printf '%s' "$BUILD_CMD" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+          if [ -n "$TRIMMED_CMD" ] && [ "${TRIMMED_CMD#\#}" = "$TRIMMED_CMD" ]; then
+            echo "Executing custom build command..."
+            PATH="$PWD/.venv/bin:$PATH" bash -lc "$TRIMMED_CMD"
           fi
 
       - name: Setup Go
@@ -136,13 +164,30 @@ jobs:
 
       - name: Build Go Application
         if: steps.detect.outputs.runtime == 'go'
+        env:
+          BUILD_CMD: ${{ inputs.build_command }}
         run: |
           set -e
           cd workspace
-          if [ -n "${{ inputs.build_command }}" ]; then
-            ${{ inputs.build_command }}
+          TRIMMED_CMD=$(printf '%s' "$BUILD_CMD" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+          if [ -n "$TRIMMED_CMD" ] && [ "${TRIMMED_CMD#\#}" = "$TRIMMED_CMD" ]; then
+            echo "Executing custom build command..."
+            bash -lc "$TRIMMED_CMD"
           else
-            go build -v -o server .
+            go build -v -o server . || go build -v ./...
+          fi
+
+      - name: Build Generic Application
+        if: steps.detect.outputs.runtime == 'generic'
+        env:
+          BUILD_CMD: ${{ inputs.build_command }}
+        run: |
+          set -e
+          cd workspace
+          TRIMMED_CMD=$(printf '%s' "$BUILD_CMD" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+          if [ -n "$TRIMMED_CMD" ] && [ "${TRIMMED_CMD#\#}" = "$TRIMMED_CMD" ]; then
+            echo "Executing custom build command..."
+            bash -lc "$TRIMMED_CMD"
           fi
 
       - name: Package Release Bundle
