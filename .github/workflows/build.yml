@@ -83,6 +83,8 @@ jobs:
               RUNTIME="python"
             elif [ -f "go.mod" ]; then
               RUNTIME="go"
+            elif [ -f "Cargo.toml" ]; then
+              RUNTIME="rust"
             else
               RUNTIME="generic"
             fi
@@ -182,8 +184,31 @@ jobs:
             go build -v -o server . || go build -v ./...
           fi
 
+      - name: Setup Rust
+        if: steps.detect.outputs.runtime == 'rust'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build Rust Application
+        if: steps.detect.outputs.runtime == 'rust'
+        env:
+          BUILD_CMD: ${{ inputs.build_command }}
+        run: |
+          set -e
+          cd workspace
+          TRIMMED_CMD=$(printf '%s' "$BUILD_CMD" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+          if [ -n "$TRIMMED_CMD" ] && [ "${TRIMMED_CMD#\#}" = "$TRIMMED_CMD" ] && ! echo "$TRIMMED_CMD" | grep -q "cargo run"; then
+            echo "Executing custom Rust build command..."
+            RUSTUP_TOOLCHAIN=stable bash -lc "$TRIMMED_CMD"
+          else
+            RUSTUP_TOOLCHAIN=stable cargo build --release
+          fi
+          mkdir -p .modvc_bin
+          find target/release -maxdepth 1 -type f -executable ! -name "*.so" ! -name "*.d" ! -name "*.rlib" -exec cp {} .modvc_bin/ \;
+          ls -la .modvc_bin
+          rm -rf target
+
       - name: Build Generic Application
-        if: steps.detect.outputs.runtime != 'node' && steps.detect.outputs.runtime != 'python' && steps.detect.outputs.runtime != 'go'
+        if: steps.detect.outputs.runtime != 'node' && steps.detect.outputs.runtime != 'python' && steps.detect.outputs.runtime != 'go' && steps.detect.outputs.runtime != 'rust'
         env:
           BUILD_CMD: ${{ inputs.build_command }}
         run: |
