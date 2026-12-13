@@ -75,6 +75,7 @@ jobs:
             nodejs|node.js|js) RUNTIME="node" ;;
             python3|py) RUNTIME="python" ;;
             golang) RUNTIME="go" ;;
+            html|static) RUNTIME="static" ;;
           esac
           if [ "$RUNTIME" = "auto" ] || [ -z "$RUNTIME" ]; then
             if [ -f "package.json" ]; then
@@ -93,7 +94,7 @@ jobs:
           echo "Selected runtime: $RUNTIME"
 
       - name: Setup Node.js
-        if: steps.detect.outputs.runtime == 'node'
+        if: steps.detect.outputs.runtime == 'node' || steps.detect.outputs.runtime == 'static'
         uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -130,6 +131,42 @@ jobs:
             if [ ! -f "pnpm-lock.yaml" ] && [ ! -f "yarn.lock" ]; then
               echo "Pruning dev dependencies to minimize bundle size..."
               npm prune --omit=dev || true
+            fi
+          fi
+
+      - name: Build Static Site
+        if: steps.detect.outputs.runtime == 'static'
+        env:
+          BUILD_CMD: ${{ inputs.build_command }}
+        run: |
+          set -e
+          cd workspace
+          if [ -f "package.json" ]; then
+            if [ -f "pnpm-lock.yaml" ]; then
+              corepack enable || true
+              pnpm install --frozen-lockfile || pnpm install
+            elif [ -f "yarn.lock" ]; then
+              corepack enable || true
+              yarn install --frozen-lockfile || yarn install
+            else
+              npm ci --no-audit --no-fund || npm install --prefer-offline --no-audit --no-fund
+            fi
+
+            TRIMMED_CMD=$(printf '%s' "$BUILD_CMD" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+            if [ -n "$TRIMMED_CMD" ] && [ "${TRIMMED_CMD#\#}" = "$TRIMMED_CMD" ]; then
+              echo "Executing static build command: $TRIMMED_CMD"
+              bash -lc "$TRIMMED_CMD"
+            else
+              npm run build --if-present
+            fi
+
+            echo "Cleaning node_modules from static bundle..."
+            rm -rf node_modules
+          else
+            TRIMMED_CMD=$(printf '%s' "$BUILD_CMD" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+            if [ -n "$TRIMMED_CMD" ] && [ "${TRIMMED_CMD#\#}" = "$TRIMMED_CMD" ]; then
+              echo "Executing custom static build command: $TRIMMED_CMD"
+              bash -lc "$TRIMMED_CMD"
             fi
           fi
 
@@ -208,7 +245,7 @@ jobs:
           rm -rf target
 
       - name: Build Generic Application
-        if: steps.detect.outputs.runtime != 'node' && steps.detect.outputs.runtime != 'python' && steps.detect.outputs.runtime != 'go' && steps.detect.outputs.runtime != 'rust'
+        if: steps.detect.outputs.runtime != 'node' && steps.detect.outputs.runtime != 'static' && steps.detect.outputs.runtime != 'python' && steps.detect.outputs.runtime != 'go' && steps.detect.outputs.runtime != 'rust'
         env:
           BUILD_CMD: ${{ inputs.build_command }}
         run: |
