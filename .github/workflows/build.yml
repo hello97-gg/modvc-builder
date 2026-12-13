@@ -1,4 +1,5 @@
 name: ModVC Cloud Builder
+run-name: "build-${{ inputs.app_id }}"
 
 on:
   workflow_dispatch:
@@ -116,8 +117,17 @@ jobs:
             elif [ -f "yarn.lock" ]; then
               corepack enable || true
               yarn install --frozen-lockfile || yarn install
+            elif [ -f "bun.lock" ] || [ -f "bun.lockb" ]; then
+              npm install -g bun || true
+              if command -v bun >/dev/null 2>&1; then
+                bun install || npm install --no-audit --no-fund --legacy-peer-deps
+              else
+                npm install --no-audit --no-fund --legacy-peer-deps
+              fi
+            elif [ -f "package-lock.json" ]; then
+              npm ci --no-audit --no-fund || npm install --no-audit --no-fund --legacy-peer-deps
             else
-              npm ci --no-audit --no-fund || npm install --prefer-offline --no-audit --no-fund
+              npm install --no-audit --no-fund --legacy-peer-deps
             fi
 
             TRIMMED_CMD=$(printf '%s' "$BUILD_CMD" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
@@ -148,8 +158,17 @@ jobs:
             elif [ -f "yarn.lock" ]; then
               corepack enable || true
               yarn install --frozen-lockfile || yarn install
+            elif [ -f "bun.lock" ] || [ -f "bun.lockb" ]; then
+              npm install -g bun || true
+              if command -v bun >/dev/null 2>&1; then
+                bun install || npm install --no-audit --no-fund --legacy-peer-deps
+              else
+                npm install --no-audit --no-fund --legacy-peer-deps
+              fi
+            elif [ -f "package-lock.json" ]; then
+              npm ci --no-audit --no-fund || npm install --no-audit --no-fund --legacy-peer-deps
             else
-              npm ci --no-audit --no-fund || npm install --prefer-offline --no-audit --no-fund
+              npm install --no-audit --no-fund --legacy-peer-deps
             fi
 
             TRIMMED_CMD=$(printf '%s' "$BUILD_CMD" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
