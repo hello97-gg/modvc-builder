@@ -60,7 +60,7 @@ jobs:
             rm -rf .git
           else
             echo "Downloading source tarball from: $SOURCE_URL"
-            curl -fsSL "$SOURCE_URL" -o source.tar.gz
+            curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors "$SOURCE_URL" -o source.tar.gz
             tar -xzf source.tar.gz
             rm -f source.tar.gz
           fi
